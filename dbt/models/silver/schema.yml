@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: silver_customer_history
+    description: Une ligne par version de client, avec sa periode de validite.
+    data_tests:
+      # Une version est identifiee par le client et sa date de debut :
+      # deux versions ne peuvent pas commencer au meme instant.
+      - unique:
+          column_name: customer_version_key
+    columns:
+      - name: customer_version_key
+        data_tests: [not_null]
+      - name: customer_id
+        data_tests: [not_null]
+      - name: valid_from
+        data_tests: [not_null]
+      - name: valid_to
+        data_tests: [not_null]
+
+  - name: silver_orders
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+      - name: customer_id
+        data_tests: [not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              values: ['pending', 'paid', 'shipped', 'delivered', 'cancelled']
+      - name: total_amount
+        data_tests: [non_negative]
+
+  - name: silver_order_items
+    columns:
+      - name: order_item_id
+        data_tests: [unique, not_null]
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('silver_orders')
+              field: order_id
+
+  - name: silver_products
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]

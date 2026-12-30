@@ -1,0 +1,32 @@
+version: 2
+
+models:
+  - name: fct_orders
+    description: Une ligne par commande, rattachee a la version du client du jour.
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+      - name: customer_version_key
+        description: >
+          Doit toujours etre renseigne : toute commande tombe forcement dans
+          une periode de validite du client, puisque la premiere version
+          commence a sa creation. Un trou ici signale un defaut
+          d'historisation, pas une donnee manquante.
+        data_tests: [not_null]
+      - name: city_at_order_time
+        data_tests: [not_null]
+
+  - name: fct_order_items
+    columns:
+      - name: order_item_id
+        data_tests: [unique, not_null]
+
+  - name: dim_customer
+    columns:
+      - name: customer_version_key
+        data_tests: [unique, not_null]
+
+  - name: dim_product
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]

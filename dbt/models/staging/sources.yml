@@ -1,0 +1,42 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Ce qu'Airflow a charge depuis la couche bronze. Reflet fidele des
+      changements captes dans la boutique : on ne le modifie jamais.
+    schema: main
+    tables:
+      - name: raw_events
+        # En integration continue, la source est l'echantillon fige des
+        # seeds plutot que l'entrepot reel. Les modeles ne le savent pas :
+        # ils lisent toujours `source('raw', 'raw_events')`.
+        identifier: "{{ 'raw_events_fixture' if target.name == 'ci' else 'raw_events' }}"
+        description: Un enregistrement par changement capte dans la boutique.
+
+        # Fraicheur de l'INGESTION : depuis combien de temps plus rien
+        # n'est arrive dans l'entrepot. `dbt source freshness` compare
+        # l'horodatage de chargement le plus recent a l'heure courante.
+        #
+        # Les seuils viennent du contrat de service publie dans le README :
+        # 30 minutes de fraicheur promise, donc on alerte a 15 pour avoir
+        # le temps de reagir avant de rompre la promesse.
+        #
+        # Attention a ce que cette mesure dit et ne dit pas : elle detecte
+        # un flux arrete, pas un flux qui livre des donnees vieilles. Pour
+        # ca, voir le test assert_fraicheur_bout_en_bout.
+        loaded_at_field: loaded_at
+        freshness:
+          warn_after: {count: 15, period: minute}
+          error_after: {count: 30, period: minute}
+        columns:
+          - name: event_id
+            description: Identifiant unique et croissant du changement.
+            data_tests:
+              - unique
+              - not_null
+          - name: op
+            description: c = creation, u = modification, d = suppression.
+            data_tests:
+              - accepted_values:
+                  values: ['c', 'u', 'd']

@@ -1,0 +1,52 @@
+# Deux cibles, un seul jeu de modeles.
+#
+# La promesse de la semaine 1 etait : "le passage a BigQuery ne changera
+# pas la logique, seulement la connexion". Elle tient, au prix des macros
+# de dbt/macros/portabilite.sql - les deux dialectes different sur
+# l'extraction JSON, les calculs de dates et les agregats statistiques.
+#
+# Rien de secret ici : tout vient de l'environnement. Le fichier est
+# versionne, les identifiants ne le sont pas.
+mercato:
+  target: "{{ env_var('DBT_TARGET', 'dev') }}"
+  outputs:
+
+    # --- Local ---------------------------------------------------------
+    dev:
+      type: duckdb
+      path: "{{ env_var('WAREHOUSE_PATH', '/data/warehouse/mercato.duckdb') }}"
+      threads: 1    # DuckDB n'accepte qu'un ecrivain : on ne force pas
+      extensions:
+        - json
+
+    # --- Integration continue -------------------------------------------
+    # Un entrepot jetable, reconstruit a chaque execution depuis
+    # l'echantillon fige de dbt/seeds. Aucune dependance a Docker, a Kafka
+    # ni a un service externe : la CI tourne en trente secondes.
+    ci:
+      type: duckdb
+      path: "{{ env_var('CI_WAREHOUSE', 'target/ci.duckdb') }}"
+      threads: 1
+      extensions:
+        - json
+
+    # --- Google Cloud ---------------------------------------------------
+    # Authentification par compte de service : un fichier de cle monte
+    # dans le conteneur, jamais dans le depot. Voir docs/deploiement.md.
+    prod:
+      type: bigquery
+      method: service-account
+      keyfile: "{{ env_var('GOOGLE_APPLICATION_CREDENTIALS', '/secrets/gcp.json') }}"
+      project: "{{ env_var('GCP_PROJECT') }}"
+      dataset: "{{ env_var('BQ_DATASET', 'mercato') }}"
+      location: "{{ env_var('BQ_LOCATION', 'EU') }}"
+      # BigQuery facture a l'octet lu, pas au temps : paralleliser ne coute
+      # rien de plus et raccourcit la fenetre pendant laquelle l'entrepot
+      # est a moitie reconstruit.
+      threads: 4
+      # Garde-fou de facturation. Une requete qui lirait plus que ca est
+      # presque surement une erreur de modele - on prefere l'echec a la
+      # facture.
+      maximum_bytes_billed: 10000000000   # 10 Go
+      priority: interactive
+      job_retries: 2

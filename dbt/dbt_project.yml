@@ -1,0 +1,43 @@
+name: mercato
+version: 1.0.0
+config-version: 2
+
+profile: mercato
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Marge de securite au bord du flux. Voir stg_events : on ne transforme
+  # pas les evenements les plus recents, parce qu'une transaction de la
+  # boutique peut etre arrivee a moitie.
+  cutoff_lag_seconds: 120
+
+  # --- Contrat de service (voir README) -------------------------------
+  # Un seul endroit ou les seuils sont ecrits. Les tests, le script de
+  # controle et la documentation lisent ces valeurs : si la promesse
+  # change, elle change ici et nulle part ailleurs.
+  sla_fraicheur_minutes: 30      # age maximal de la donnee la plus recente en gold
+  sla_completude_pct: 99.5       # part des evenements de l'outbox arrives en gold
+  sla_effondrement_pct: 40       # chute de volume horaire consideree anormale
+
+models:
+  mercato:
+    staging:
+      +materialized: view     # lecture seule, recalculee a chaque fois
+    silver:
+      +materialized: table    # reconstruite entierement : simple et sur
+    gold:
+      +materialized: table
+    ops:
+      # Les tables d'exploitation sont petites et relues souvent : pas de
+      # partitionnement, il couterait plus qu'il ne rapporte.
+      # Les modeles d'exploitation ne servent pas les analystes : ils
+      # surveillent le pipeline lui-meme. Separes pour qu'on ne les
+      # confonde pas avec la donnee metier.
+      +materialized: table
