@@ -1,428 +1,240 @@
-# Mercato — document de cadrage
+# Mercato
 
-**Plateforme de données e-commerce, de la capture des changements au tableau de bord.**
+Une plateforme de données de bout en bout : les changements d'une boutique en
+ligne sont captés à la source, transportés, historisés et servis aux analystes
+en moins de trente minutes — avec un contrat de service vérifié à chaque
+exécution.
 
-Projet personnel · Anas Benmoumen · démarrage décembre 2026 · durée visée 8 semaines
-
-> Ce document est le cadrage du projet. Il a vocation à devenir le `README.md`
-> du dépôt `mercato`, enrichi au fil des semaines des chiffres réellement mesurés.
-
----
-
-## 0. Demarrage rapide
-
-```bash
-make up      # demarre PostgreSQL et le generateur de trafic
-make logs    # suit l'activite de la boutique
-make stats   # etat de la boutique et contenu de l'outbox
-make psql    # shell SQL
-make down    # arrete tout, garde les donnees
-make reset   # efface tout et repart de zero
-```
-
-Prerequis : Docker. Rien d'autre a installer.
-
-Sans `make` (Windows sans outils Unix), les equivalents directs :
-
-```bash
-docker compose up -d --build
-docker compose logs -f generator
-docker compose exec postgres psql -U mercato -d shop
-docker compose down
-```
-
-Commandes supplementaires :
-
-```bash
-make verify  # compare l'outbox a la couche bronze : completude de la chaine
-make topic   # etat du topic Kafka
-make chaos   # coupe brutalement Kafka et le consumer, puis redemarre
-```
-
-**Etat d'avancement : semaines 1 a 7 terminees.**
-
-| Etage | Etat |
-|---|---|
-| Boutique PostgreSQL + triggers outbox | fait |
-| Publisher outbox -> Kafka | fait |
-| Consumer Kafka -> Parquet sur stockage objet (S3) | fait |
-| Airflow : chargement bronze -> entrepot DuckDB | fait |
-| dbt : staging, silver, gold, historisation | fait |
-| Tests de qualite dbt | fait (37 tests, 50 PASS) |
-| Contrat de service, alertes, reconciliation | fait |
-| Portabilite BigQuery et runbook de deploiement | fait |
-| CI GitHub Actions (4 travaux, sans aucun service) | fait |
-| Etude de cas publiee sur le portfolio | fait |
-| Deploiement GCP execute | demande un compte Google Cloud |
-| Migration de l'outbox vers Debezium | prevue |
-| Infrastructure decrite en Terraform | prevue |
-
-Interfaces :
-
-| Quoi | Ou |
-|---|---|
-| Airflow | http://localhost:8080 - `admin` / `admin` |
-| Stockage objet (API S3) | http://localhost:4566 |
-| Kafka (depuis la machine hote) | `localhost:29092` |
-| PostgreSQL de la boutique | `localhost:5432` - `mercato` / `mercato` |
-
-Resultats mesures le 27 decembre 2026 :
-
-- **Transport.** Deux coupures brutales (`SIGKILL` sur le consumer puis sur
-  le broker) : 51 752 evenements dans l'outbox, 51 752 en bronze, zero perte.
-- **Rattrapage.** Une erreur de configuration a efface le topic Kafka. La
-  table `outbox` a permis de tout republier : 92 636 evenements restaures,
-  zero perte. Le recit est dans [docs/incidents.md](docs/incidents.md).
-- **Idempotence.** Trois executions successives du DAG sur les memes
-  fichiers : 92 636 lignes avant, 92 636 apres.
-- **Qualite.** `dbt build` : 11 modeles, 31 tests, 42 PASS / 0 ERROR.
-- **Historisation.** 3 014 versions pour 2 029 clients, dont 706 ayant
-  demenage ou change de coordonnees. Calculer le chiffre d'affaires par
-  ville avec l'adresse actuelle au lieu de celle du jour de la commande
-  fausse le resultat **jusqu'a 11,2 %** sur une ville
-  (`analyses/impact_historisation.sql`).
+Projet personnel d'Anas Benmoumen. Le code est en anglais, la documentation en
+français.
 
 ---
 
-## 1. Le problème
+## Le problème
 
-Une boutique en ligne enregistre ses ventes dans une base de données transactionnelle.
-Cette base est optimisée pour une seule chose : écrire vite et de façon fiable. Elle
-n'est pas faite pour répondre à des questions d'analyse — « quel est le panier moyen
-par ville ce trimestre ? », « quel pourcentage de commandes est annulé après
-paiement ? ». Ces requêtes sont lourdes, et les exécuter sur la base de production
-ralentit le service client.
+Une base de production est optimisée pour écrire vite. Y lancer une requête
+analytique ralentit les commandes des vrais clients, donc personne ne le fait.
 
-Il faut donc une copie, ailleurs, dans un entrepôt conçu pour l'analyse.
+La réponse habituelle est un export nocturne. Il règle le problème de charge et
+en crée un autre : il ne voit que l'état du matin. Un client qui commande à
+Agadir en octobre puis déménage à Casablanca en décembre fait apparaître sa
+commande d'octobre à Casablanca. **Le chiffre est faux, et rien ne le signale.**
 
-La façon naïve de faire cette copie consiste à tout réexporter chaque nuit. Trois
-défauts : c'est lourd, les données ont toujours un jour de retard, et surtout on perd
-l'information de ce qui a changé — une commande créée puis annulée dans la même
-journée passe inaperçue.
-
-**Mercato construit l'alternative** : capter chaque changement au moment où il se
-produit, le transporter de façon fiable, le modéliser, et le servir avec une garantie
-de fraîcheur affichée.
+Mercato répond aux deux : la capture des changements (CDC) remplace l'export, et
+l'historisation garde ce qui était vrai au moment de chaque commande.
 
 ---
 
-## 2. Objectifs
-
-### Objectif technique
-
-Construire une chaîne de données complète et reproductible, qui se lance d'une seule
-commande, et qui traite correctement les cas que les projets d'apprentissage évitent
-habituellement : les modifications, les suppressions, l'historisation, les reprises
-après panne et les rattrapages.
-
-### Objectif personnel
-
-Ce projet existe pour combler trois lacunes identifiées :
-
-| Lacune | Comblée par |
-|---|---|
-| Aucun code public | Ce dépôt est le premier, documenté et déployable |
-| Aucune expérience cloud | Portabilité BigQuery faite, déploiement documenté commande par commande |
-| Airflow et dbt jamais mis en œuvre | Orchestration et modélisation au cœur du projet |
-
-### Ce que le projet n'est pas
-
-Ce n'est pas un projet d'analyse e-commerce. Les données sont synthétiques et les
-indicateurs produits n'ont aucune valeur métier en eux-mêmes. **Le livrable est la
-chaîne, pas la conclusion.** Ce point est assumé et affiché.
-
----
-
-## 3. Architecture
+## Architecture
 
 ```mermaid
 flowchart TB
-    subgraph src["① La boutique — système opérationnel"]
-        GEN["Générateur de trafic<br/>(Python)"]
-        PG[("PostgreSQL<br/>5 tables métier")]
-        OBX[("Table outbox<br/>alimentée par triggers")]
-        GEN -->|"INSERT / UPDATE / DELETE"| PG
-        PG -.->|"triggers"| OBX
-    end
+    PG[("<b>1 · La boutique</b><br/>PostgreSQL, 5 tables métier<br/>des triggers écrivent chaque écriture<br/>dans une table outbox")]
+    TR["<b>2 · Transport</b><br/>publisher → Kafka → consumer<br/>clé = table:identifiant, livraison au moins une fois"]
+    LAKE[("<b>3 · Bronze</b><br/>Parquet sur stockage objet<br/>S3 en local, Cloud Storage en production<br/>immuable, partitionné par table et par jour")]
+    WH["<b>4 · Entrepôt</b><br/>DuckDB en local, BigQuery en production<br/>staging → silver → gold"]
+    QA["<b>5 · Qualité</b><br/>37 tests dbt · contrôle du contrat<br/>fraîcheur &lt; 30 min, complétude &gt; 99,5 %"]
+    REC["Réconciliation<br/>republie les trous"]
+    ALERT["Alertes<br/>journal et webhook"]
+    AF{{"Airflow<br/>orchestration, reprises, rattrapage"}}
 
-    subgraph transport["② Transport des changements"]
-        PUB["Publisher<br/>(lit l'outbox, marque l'avancement)"]
-        KAF[("Kafka<br/>topic mercato.changes")]
-        CONS["Consumer<br/>(écrit par lots)"]
-        PUB --> KAF --> CONS
-    end
-
-    subgraph storage["③ Stockage brut — bronze"]
-        LAKE[("Parquet sur MinIO<br/>partitionné table/dt=<br/>append-only")]
-    end
-
-    subgraph warehouse["④ Entrepôt et modélisation"]
-        WH[("DuckDB en local<br/>BigQuery en cloud")]
-        SILVER["dbt · silver<br/>nettoyé, dédoublonné, historisé"]
-        GOLD["dbt · gold<br/>indicateurs métier"]
-        WH --> SILVER --> GOLD
-    end
-
-    subgraph serve["⑤ Restitution et surveillance"]
-        BI["Tableau de bord"]
-        QA["Tests dbt<br/>fraîcheur · unicité · cohérence"]
-        ALERT["Alertes"]
-    end
-
-    AF{{"Airflow<br/>orchestration, reprises, backfill"}}
-
-    OBX --> PUB
-    CONS --> LAKE
-    LAKE --> WH
-    GOLD --> BI
-    GOLD --> QA --> ALERT
-    AF -.->|"pilote"| CONS
-    AF -.->|"pilote"| WH
-    AF -.->|"pilote"| SILVER
-    AF -.->|"pilote"| QA
+    PG --> TR --> LAKE --> WH --> QA --> ALERT
+    QA -.->|trous détectés| REC
+    REC -.->|republie| TR
+    PG -.->|comparaison| QA
+    AF -.-> WH
+    AF -.-> QA
 ```
 
-### Lecture du schéma, étage par étage
-
-**① La boutique.** Un générateur Python simule une activité commerciale réaliste :
-commandes créées à un rythme irrégulier, statuts qui évoluent (`pending` → `paid` →
-`shipped`), annulations, clients qui déménagent, stocks qui baissent. Des triggers
-PostgreSQL écrivent chaque changement dans une table `outbox` — quelle table, quelle
-opération, l'ancienne et la nouvelle valeur, l'horodatage.
-
-**② Le transport.** Un publisher lit l'outbox dans l'ordre et pousse les changements
-dans Kafka, en mémorisant sa position. Kafka sert de tampon : si l'aval tombe, rien
-n'est perdu, tout attend et repart. Un consumer écrit les messages par lots.
-
-**③ Le stockage brut.** Les changements sont écrits en Parquet, partitionnés par table
-et par date. Cette couche est **immuable** : on n'y modifie jamais rien, on ne fait
-qu'ajouter. C'est le filet de sécurité qui rend tous les rattrapages possibles.
-
-**④ L'entrepôt.** Les fichiers bruts sont chargés dans l'entrepôt, puis dbt les
-transforme en deux temps : *silver* (une ligne propre et dédoublonnée par entité, avec
-historisation des changements) et *gold* (les tables que consomme un analyste).
-
-**⑤ La restitution.** Un tableau de bord lit la couche gold. En parallèle, des tests de
-qualité tournent à chaque exécution et déclenchent une alerte en cas de dérive.
-
-**Airflow** traverse tout le schéma : il déclenche chaque étape, gère les
-réessais, les dépendances et les rattrapages.
-
----
-
-## 4. Les quatre difficultés qui font la valeur du projet
-
-Ce sont elles qu'il faut traiter explicitement, et raconter dans l'étude de cas.
-
-### 4.1 Les modifications et les suppressions
-
-Un flux d'insertions est facile : on ajoute. Un flux de changements oblige à répondre à
-« que faire quand la même entité arrive trois fois ? ». Le traitement doit être
-**idempotent** : rejouer deux fois le même lot ne doit pas changer le résultat.
-
-### 4.2 L'historisation
-
-Un client commande en octobre depuis Agadir, déménage à Casablanca en décembre. En
-janvier, on demande le chiffre d'affaires d'Agadir en octobre.
-
-Une copie naïve répond Casablanca — c'est faux. L'entrepôt doit conserver l'adresse
-**telle qu'elle était au moment de la commande**. C'est une dimension à historisation
-lente, et c'est le problème le plus instructif du projet.
-
-### 4.3 Le chargement initial
-
-Au premier démarrage, la boutique contient déjà des données. Il faut les charger sans
-bloquer la base et sans dupliquer les changements qui arrivent pendant ce chargement.
-
-### 4.4 Le rattrapage
-
-Un bug de transformation est découvert après trois semaines. Il faut recalculer
-l'historique à partir de la couche bronze, sans toucher à la source et sans interrompre
-le flux courant.
-
----
-
-## 5. Contrat de service
-
-Affiché dans le README et vérifié automatiquement — c'est ce qui distingue une
-plateforme d'un script.
-
-| Engagement | Seuil | Vérification | Commande |
-|---|---|---|---|
-| Fraîcheur des données servies | < 30 minutes | test singulier `assert_fraicheur_bout_en_bout` | `make dbt-test` |
-| Fraîcheur de l'ingestion | < 15 min (alerte) | `dbt source freshness` | `make fraicheur` |
-| Complétude de bout en bout | > 99,5 % | `quality/sla.py` — trous sous le dernier événement connu | `make sla` |
-| Volume horaire | > 40 % de la médiane | test singulier `assert_volume_non_effondre` | `make dbt-test` |
-| Unicité des clés | 100 % | tests dbt `unique` et `not_null` | `make dbt-test` |
-| Cohérence des montants | écart nul | total des lignes = total commande | `make dbt-test` |
-
-Les seuils sont écrits **une seule fois**, dans `dbt/dbt_project.yml` et dans les
-variables d'environnement du `docker-compose.yml`. Les tests, le script de contrôle
-et ce tableau les lisent ; personne ne les recopie.
-
-### Pourquoi deux mesures de fraîcheur
-
-`dbt source freshness` mesure la date du dernier **chargement** : il détecte un flux
-arrêté. Le test de bout en bout mesure l'âge de la donnée la plus récente
-**servie** : il détecte un flux lent.
-
-Un pipeline qui s'exécute toutes les dix minutes en ne livrant que des données
-d'il y a deux heures passe le premier contrôle et échoue au second. C'est le cas
-qui compte.
-
-### Complétude et fraîcheur ne mesurent pas la même chose
-
-| Question | Mesure | Gravité |
+| Étage | Ce qui s'y passe | Pourquoi ainsi |
 |---|---|---|
-| L'entrepôt a-t-il des **trous** ? | complétude | une perte : rien ne la comblera seule |
-| L'entrepôt est-il **en retard** ? | fraîcheur | un retard : il se rattrape |
+| **1 · Boutique** | Des triggers PostgreSQL écrivent chaque `INSERT`, `UPDATE` et `DELETE` dans une table `outbox`, avec l'état avant, l'état après et le `tx_id` | Le motif outbox est un patron reconnu en production, compréhensible de bout en bout et migrable vers Debezium sans toucher à l'aval |
+| **2 · Transport** | Le publisher lit l'outbox et pousse dans Kafka ; le consumer écrit par lots. Clé de partition `table:identifiant` | L'ordre est garanti par entité, ce qui suffit : deux commandes différentes n'ont pas besoin d'être ordonnées entre elles |
+| **3 · Bronze** | Parquet immuable sur stockage objet, partitionné par table et par jour | Append-only : on peut toujours tout recalculer. L'API S3 est la même en local et en production |
+| **4 · Entrepôt** | `staging` dédoublonne et coupe sur frontière de transaction, `silver` historise, `gold` sert faits et dimensions | Un seul jeu de modèles pour DuckDB et BigQuery, les différences de dialecte étant isolées dans quatre macros |
+| **5 · Qualité** | 37 tests dbt plus un contrôle qui compare la boutique à l'entrepôt, et une réconciliation qui republie les trous | Un test dbt vérifie la cohérence de ce qui est présent ; seul un contrôle regardant les deux extrémités voit ce qui manque |
 
-La première version du contrôle confondait les deux et passait au rouge
-trois fois par heure en fonctionnement normal. Un indicateur qui crie au
-loup est pire que pas d'indicateur — voir `docs/incidents.md`.
+### La garantie de livraison
 
-### Pourquoi un contrôle hors de dbt
+**Au moins une fois.** On écrit d'abord, on avance la position ensuite — des deux
+côtés. Des doublons sont possibles, jamais des pertes, et le dédoublonnage se
+fait une seule fois, à la modélisation. C'est le compromis standard : on rend le
+traitement idempotent plutôt que le transport parfait.
 
-Les tests dbt ne voient que l'entrepôt. Ils ne peuvent pas savoir que la boutique
-a produit 10 000 changements qui ne sont jamais arrivés : sur les données présentes,
-tout est cohérent.
+### La coupure sur frontière de transaction
 
-`quality/sla.py` est le seul composant qui interroge la boutique **et** l'entrepôt
-dans la même mesure. C'est lui qui a trouvé une perte de 11 338 événements que
-trente-sept tests dbt verts n'avaient pas vue — voir `docs/incidents.md`.
+Le CDC livre des **écritures**, pas des transactions. Couper les transformations
+à un instant arbitraire revient à regarder une transaction à moitié faite — une
+commande sans ses lignes, un montant qui ne colle pas.
 
-### Quand le contrat est rompu
-
-L'alerte sort par `quality/alert.py` : journal horodaté dans `/data/alerts.log`
-(`make alertes`) et, si `ALERT_WEBHOOK_URL` est défini, un POST JSON. C'est le seul
-endroit du projet qui sait comment une alerte sort — brancher un vrai service de
-notification est un changement d'une variable.
-
-Un rappel d'échec est posé au niveau du DAG, pas tâche par tâche, et ne part
-qu'après la dernière tentative.
-
-### Réparation
-
-`quality/reconcile.py` compare les `event_id` de l'outbox à ceux de l'entrepôt et
-republie les manquants **dans Kafka** — pas directement dans l'entrepôt. Un chemin
-de rattrapage qui contourne la chaîne est un chemin qu'on ne teste jamais.
-
-Les incidents réellement survenus sont consignés dans `docs/incidents.md`, avec
-leur cause, leur mesure et ce qu'ils ont changé dans le code.
+Chaque événement porte donc le `tx_id` posé par PostgreSQL, et `stg_events`
+s'arrête avant la dernière transaction connue. La coupure n'est pas une horloge,
+c'est une frontière de transaction.
 
 ---
 
-## 6. Décisions techniques
+## Démarrage
 
-| Décision | Choix retenu | Pourquoi | Alternative écartée |
-|---|---|---|---|
-| Capture des changements | Triggers + table outbox | Rien à installer, code entièrement compris, motif reconnu en production | Debezium — plus proche de l'industrie, mais lourd à mettre en place ; **migration prévue une fois la chaîne complète** |
-| Transport | Kafka | Découple la source de l'aval, tampon en cas de panne | Écriture directe — simple mais fragile |
-| Stockage brut | Parquet sur stockage objet | Format colonne standard ; émulateur S3 en local, Cloud Storage en production, même code | Tout garder en base — coûteux et peu réaliste |
-| Entrepôt | DuckDB puis BigQuery | Développement gratuit en local ; les différences de dialecte sont nommées une fois dans `dbt/macros/portabilite.sql` | BigQuery d'emblée — coût et friction dès le premier jour |
-| Infrastructure cloud | Déploiement manuel documenté | Comprendre avant d'automatiser | Terraform — **différé**, voir §9 |
+Prérequis : **Docker**. Rien d'autre à installer.
 
----
+```bash
+git clone https://github.com/Anasbnm1/mercato.git
+cd mercato
+make up
+```
 
-## 7. Modèle de données
+Sous Windows, `make` n'étant pas installé par défaut, `mercato.ps1` expose les
+mêmes cibles :
 
-### Source — 5 tables
+```powershell
+.\mercato.ps1 up
+```
 
-`customers` · `products` · `orders` · `order_items` · `inventory`
+Compter quelques minutes au premier lancement : neuf conteneurs, dont trois pour
+Airflow. La boutique commence à produire du trafic immédiatement ; le DAG charge
+l'entrepôt toutes les dix minutes.
 
-Volontairement réduit : cinq tables suffisent à poser tous les problèmes ci-dessus, et
-le lecteur comprend le modèle en trente secondes.
-
-### Couche gold — ce qui est servi
-
-- `dim_customer` — client avec historisation des adresses
-- `dim_product`
-- `fct_orders` — une ligne par commande, avec l'état final et les dates clés
-- `fct_order_items`
-- `agg_daily_sales` — chiffre d'affaires, volume, panier moyen par jour et par ville
-- `agg_order_funnel` — taux de passage entre statuts, taux d'annulation
-
----
-
-## 8. Plan sur 8 semaines
-
-| Semaine | Construction | Critère de réussite |
+| Service | Où | Accès |
 |---|---|---|
-| 1 | Schéma PostgreSQL, générateur de trafic, triggers outbox | La boutique vit une heure sans planter, les requêtes SQL donnent des courbes plausibles |
-| 2 | Kafka, publisher, consumer | Une modification faite à la main apparaît dans Kafka en moins d'une seconde |
-| 3 | Écriture Parquet, `docker compose up` complet | Un inconnu clone le dépôt et a la chaîne qui tourne en 5 minutes |
-| 4 | Airflow : chargement bronze → entrepôt | Un service coupé en plein run, le DAG réessaie et rattrape |
-| 5 | dbt : silver et gold, historisation | « Combien vendu à Agadir en octobre » donne la bonne réponse |
-| 6 | Contrat de service, alertes, réconciliation | Le publisher est coupé, le contrôle vire au rouge, l'alerte part, la chaîne rattrape seule |
-| 7 | Portabilité BigQuery, déploiement GCP documenté | `docs/deploiement.md` se rejoue commande par commande, `make cloud-debug` valide la connexion |
-| 8 | CI GitHub Actions, README, schéma, étude de cas | La CI passe au vert sans démarrer un seul service, le dépôt se lit sans explication orale |
+| Airflow | http://localhost:8080 | `admin` / `admin` |
+| PostgreSQL (boutique) | `localhost:5432` | `mercato` / `mercato` |
+| Stockage objet (API S3) | http://localhost:4566 | `test` / `test` |
+| Kafka (depuis l'hôte) | `localhost:29092` | — |
 
-**Jalon critique : la semaine 3.** Tant que le projet ne se lance pas d'une commande,
-il n'existe pas pour un lecteur extérieur.
+### Les commandes
 
----
-
-## 9. Ce qui n'est pas fait, et pourquoi
-
-Section assumée, à reprendre telle quelle dans l'étude de cas du portfolio.
-
-**Pas de Terraform.** L'infrastructure GCP est déployée à la main et documentée étape
-par étape. C'est reproductible par un humain, pas par une machine : recréer
-l'environnement prend vingt minutes et dépend de mes notes. La traduction en Terraform
-est la suite logique, maintenant que je sais exactement ce qu'il y a à décrire.
-
-**Pas de Debezium.** La capture passe par des triggers et une table outbox. Le motif
-est valide et utilisé en production, mais il ajoute une écriture à chaque transaction
-de la source — ce qui se discuterait sur un système à fort trafic. La migration vers
-Debezium est prévue une fois la chaîne stabilisée ; elle est locale et ne touche pas
-l'aval.
-
-**Données synthétiques.** Les indicateurs produits ne décrivent aucune réalité
-commerciale. Le générateur fait partie du projet, et c'est la chaîne qui est évaluée.
-
-**Pas de streaming temps réel au sens strict.** Le transport est continu, mais la
-transformation est planifiée. Une version Spark Structured Streaming ou Flink serait un
-projet différent, pas une amélioration de celui-ci.
+| Commande | Ce qu'elle fait |
+|---|---|
+| `make up` / `make down` | Démarre, arrête en gardant les données |
+| `make reset` | Efface tout et repart de zéro |
+| `make stats` | État de la boutique et contenu de l'outbox |
+| `make psql` | Shell SQL sur la boutique |
+| `make dag` | Déclenche un chargement sans attendre |
+| `make warehouse` | État de l'entrepôt |
+| `make dbt` / `make dbt-test` | Construit les modèles, lance les tests |
+| `make gold` | Inventaire des tables servies |
+| `make sla` | Vérifie le contrat de service de bout en bout |
+| `make latence` | Latence par étape, médiane et p95 |
+| `make repare` | Republie les événements manquants depuis l'outbox |
+| `make chaos` | Coupe brutalement Kafka et le consumer, puis redémarre |
+| `make panne` | Coupe le publisher, pour voir l'alerte partir |
+| `make ci` | Rejoue l'intégration continue en local |
 
 ---
 
-## 10. Chiffres à mesurer
+## Le contrat de service
 
-À relever au fil de l'eau, pas à la fin — ils constituent l'étude de cas.
+| Engagement | Seuil | Vérifié par |
+|---|---|---|
+| Fraîcheur | données servies à moins de **30 min** | `quality/sla.py`, à chaque exécution du DAG |
+| Complétude | plus de **99,5 %** des changements arrivés | comparaison outbox ↔ entrepôt |
+| Unicité | une ligne par entité et par version | tests dbt |
+| Cohérence | montant d'une commande = somme de ses lignes | test dbt singulier |
 
-- Nombre d'événements de changement ingérés
-- Latence médiane entre l'écriture dans la boutique et la disponibilité en gold
-- Nombre de modèles dbt et de tests de qualité
-- Coût GCP mensuel réel
-- Temps entre `git clone` et tableau de bord fonctionnel
+Complétude et fraîcheur ne mesurent pas la même chose, et les confondre rend
+l'indicateur inutile. La complétude compte les **trous** sous le dernier
+événement connu de l'entrepôt ; la fraîcheur mesure le **retard**. Un retard se
+rattrape seul, une perte jamais.
+
+Quand le contrat est rompu, une alerte part (journal horodaté, et webhook si
+`ALERT_WEBHOOK_URL` est défini) et `quality/reconcile.py` republie les
+événements manquants dans Kafka depuis la source de vérité.
 
 ---
 
-## 11. Structure du dépôt
+## Le modèle de données
+
+**Source** — cinq tables : `customers`, `products`, `orders`, `order_items`,
+`inventory`. Volontairement réduit : cinq tables suffisent à poser tous les
+problèmes intéressants, et le modèle se comprend en trente secondes.
+
+**Couche gold** — ce qui est servi aux analystes :
+
+| Table | Contenu |
+|---|---|
+| `dim_customer` | Client, avec l'historisation de ses adresses |
+| `dim_product` | Catalogue |
+| `fct_orders` | Une ligne par commande, état final et dates clés |
+| `fct_order_items` | Le détail des lignes |
+| `agg_daily_sales` | Chiffre d'affaires, volume, panier moyen par jour et par ville |
+| `agg_order_funnel` | Taux de passage entre statuts, taux d'annulation |
+
+**Couche ops** — `ops_latence_par_etape` et `ops_sla_historique` : la santé du
+pipeline modélisée comme le reste, plutôt que lue dans des journaux.
+
+### L'historisation, et pourquoi elle n'est pas un ornement
+
+`dim_customer` est une dimension à variation lente : une nouvelle version à
+chaque changement d'adresse, avec ses bornes de validité. Une commande est
+rattachée à la version valide **au moment de la commande**.
+
+Sans cela, le chiffre d'affaires par ville est faux — mesuré jusqu'à **11,2 %
+d'écart** sur une ville dans ce jeu de données. L'écart se recalcule avec
+`dbt/analyses/impact_historisation.sql`.
+
+---
+
+## Résultats mesurés
+
+| Mesure | Valeur |
+|---|---|
+| Modèles dbt | 13, dont 2 d'exploitation |
+| Tests dbt | 37 (`dbt build` : 51 PASS, 0 ERROR) |
+| Latence médiane boutique → entrepôt | 223 s, dont 183 s d'attente du DAG |
+| Complétude relevée | 99,99 % |
+| Deux coupures brutales (`SIGKILL` consumer puis broker) | 51 752 événements attendus, 51 752 arrivés, zéro perte |
+| Topic Kafka effacé par erreur | 92 636 événements republiés depuis l'outbox, zéro perte |
+| Événements perdus par un stockage en mémoire, puis récupérés | 11 338 |
+| Rétablissement après panne provoquée, sans intervention | 7 min 45 |
+| Coût estimé sur Google Cloud | moins de 1 $ / mois |
+
+Le détail daté est dans [docs/mesures.md](docs/mesures.md), les pannes traversées
+dans [docs/incidents.md](docs/incidents.md).
+
+---
+
+## Ce qui n'est pas fait, et pourquoi
+
+| Non fait | Raison |
+|---|---|
+| **Debezium** | Le motif outbox donne le même comportement et se comprend entièrement. La migration est prévue maintenant que la chaîne est complète ; elle ne touchera que l'étage 1 |
+| **Terraform** | Décrire une infrastructure qu'on n'a jamais déployée à la main, c'est automatiser ce qu'on ne comprend pas. [docs/deploiement.md](docs/deploiement.md) donne les commandes `gcloud` une par une — c'est le brouillon exact du futur fichier Terraform |
+| **Déploiement GCP exécuté** | La portabilité est faite et vérifiée, le déploiement documenté. Il demande un compte Google Cloud ; `make cloud-debug` valide connexion, droits et région avant la première écriture |
+| **Airflow dans le cloud** | Cloud Composer facture environ 300 $/mois un Kubernetes permanent, pour un DAG qui tourne toutes les dix minutes |
+| **CI active sur GitHub** | Le fichier `.github/workflows/ci.yml` existe et passe en local, mais pousser un fichier de workflow demande d'élargir les droits du jeton. Tant qu'elle n'a pas tourné sur un environnement neuf, « la CI passe » ne dit rien de plus que « elle passe sur ma machine » |
+
+---
+
+## Structure du dépôt
 
 ```text
 mercato/
-├── README.md                  # ce document, enrichi des chiffres mesurés
-├── docker-compose.yml         # postgres, kafka, minio, airflow
-├── Makefile                   # make up / make seed / make test
-├── generator/                 # la boutique simulée
-├── sql/                       # schéma source et triggers outbox
+├── docker-compose.yml       # toute la pile
+├── Makefile / mercato.ps1   # les mêmes cibles, deux systèmes
+├── sql/                     # schéma de la boutique et triggers outbox
+├── generator/               # la boutique simulée
 ├── ingestion/
-│   ├── publisher.py           # outbox → kafka
-│   └── consumer.py            # kafka → parquet
-├── airflow/dags/
+│   ├── publisher.py         # outbox → Kafka
+│   └── consumer.py          # Kafka → Parquet
+├── airflow/dags/            # chargement bronze → entrepôt
 ├── dbt/
-│   ├── models/bronze/
-│   ├── models/silver/
-│   └── models/gold/
-├── dashboard/
+│   ├── models/staging/      # dédoublonnage, coupure transactionnelle
+│   ├── models/silver/       # état courant, historisation
+│   ├── models/gold/         # faits et dimensions
+│   ├── models/ops/          # santé du pipeline
+│   ├── macros/portabilite.sql
+│   ├── tests/               # tests singuliers
+│   └── seeds/               # échantillon figé pour l'intégration continue
+├── quality/
+│   ├── sla.py               # contrôle du contrat de bout en bout
+│   ├── reconcile.py         # republication des trous
+│   └── alert.py             # point de sortie unique des alertes
 └── docs/
-    ├── architecture.md
-    ├── decisions.md           # une entrée par choix technique
-    ├── deploiement.md         # les étapes GCP, rejouables
-    ├── incidents.md           # les pannes et leur résolution
-    └── mesures.md             # les chiffres, datés
+    ├── decisions.md         # un arbitrage par section, avec son coût
+    ├── incidents.md         # les pannes et leur résolution
+    ├── mesures.md           # les chiffres, datés
+    └── deploiement.md       # le déploiement GCP, commande par commande
 ```
 
-Le dossier `docs/` n'est pas de la décoration : il se remplit chaque semaine et c'est à
-partir de lui que l'étude de cas du portfolio s'écrira.
+Le dossier `docs/` n'est pas de la décoration : c'est là que les décisions, les
+pannes et les chiffres sont consignés au fil de l'eau.

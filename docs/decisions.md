@@ -407,3 +407,14 @@ n'est pas un mecanisme eprouve.
 commandes donnees jusque-la etaient donc inutilisables telles quelles.
 `mercato.ps1` reprend chaque cible du Makefile. Les deux sont maintenus
 ensemble ; le Makefile reste la reference pour la CI et pour un poste Linux.
+
+### La CI n'est pas encore active sur GitHub
+
+Le fichier de workflow n'a pas ete pousse. GitHub refuse qu'un jeton sans
+la portee `workflow` cree ou modifie un fichier dans `.github/workflows/`,
+et cette portee n'a pas ete accordee.
+
+Consequence a dire clairement : les quatre travaux decrits plus haut ont
+tourne sur une machine de developpement, jamais sur un environnement
+neuf. Tant que ce n'est pas le cas, "la CI passe" est une affirmation sur
+mon poste, pas sur le depot.
