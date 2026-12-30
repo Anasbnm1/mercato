@@ -1,0 +1,29 @@
+version: 2
+
+seeds:
+  - name: raw_events_fixture
+    description: >
+      Echantillon fige de la couche bronze, extrait de l'entrepot reel :
+      120 commandes completes, leurs lignes, les clients concernes et le
+      catalogue. Sert uniquement a l'integration continue.
+
+      Il contient des transactions entieres, jamais coupees : c'est ce qui
+      permet aux tests de coherence d'avoir un sens sur un jeu fige.
+
+      Pour le regenerer : voir docs/decisions.md, section integration
+      continue.
+    config:
+      # Les types sont imposes plutot que devines. L'inference de dbt sur
+      # un CSV lirait `pk` comme un entier, et `08123` deviendrait 8123.
+      column_types:
+        event_id: bigint
+        source_table: varchar
+        op: varchar
+        pk: varchar
+        before: varchar
+        after: varchar
+        changed_at: varchar
+        tx_id: bigint
+        published_at: varchar
+        ingested_at: varchar
+        loaded_at: timestamp

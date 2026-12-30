@@ -1,0 +1,13 @@
+# Dependances de l'integration continue.
+#
+# Volontairement maigres : la CI ne lance ni Kafka, ni Airflow, ni Docker.
+# Elle verifie le code et les transformations sur un echantillon fige,
+# ce qui tient en trente secondes. Une CI lente est une CI qu'on contourne.
+#
+# Versions figees : une CI qui casse parce qu'une dependance a bouge pendant
+# la nuit fait perdre confiance dans la CI, pas dans la dependance.
+dbt-duckdb==1.9.1
+duckdb==1.1.3
+sqlglot==25.24.5
+jinja2==3.1.4
+ruff==0.8.4
