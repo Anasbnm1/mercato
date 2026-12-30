@@ -1,0 +1,26 @@
+version: 2
+
+models:
+  - name: ops_latence_par_etape
+    description: >
+      Decomposition de la latence de bout en bout, heure par heure, entre
+      l'ecriture dans la boutique et la disponibilite dans l'entrepot.
+      Sert a repondre a "quel maillon ralentit", pas seulement "c'est lent".
+    columns:
+      - name: heure
+        data_tests: [not_null]
+      - name: evenements
+        data_tests: [non_negative]
+      - name: total_median_s
+        description: Latence mediane de bout en bout, en secondes.
+
+  - name: ops_sla_historique
+    description: >
+      Une ligne par execution de dbt. Conserve l'etat du contrat de service
+      dans le temps, pour voir une degradation avant qu'elle ne devienne
+      une panne.
+    columns:
+      - name: mesure_a
+        data_tests: [not_null, unique]
+      - name: sla_respecte
+        description: Faux quand la fraicheur depasse le seuil promis.
