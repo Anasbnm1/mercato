@@ -29,17 +29,17 @@ l'historisation garde ce qui était vrai au moment de chaque commande.
 
 ```mermaid
 flowchart TB
-    PG[("<b>1 · La boutique</b><br/>PostgreSQL, 5 tables métier<br/>des triggers écrivent chaque écriture<br/>dans une table outbox")]
-    TR["<b>2 · Transport</b><br/>publisher → Kafka → consumer<br/>clé = table:identifiant, livraison au moins une fois"]
-    LAKE[("<b>3 · Bronze</b><br/>Parquet sur stockage objet<br/>S3 en local, Cloud Storage en production<br/>immuable, partitionné par table et par jour")]
-    WH["<b>4 · Entrepôt</b><br/>DuckDB en local, BigQuery en production<br/>staging → silver → gold"]
-    QA["<b>5 · Qualité</b><br/>37 tests dbt · contrôle du contrat<br/>fraîcheur &lt; 30 min, complétude &gt; 99,5 %"]
-    REC["Réconciliation<br/>republie les trous"]
-    ALERT["Alertes<br/>journal et webhook"]
-    AF{{"Airflow<br/>orchestration, reprises, rattrapage"}}
+    PG[("<b>1 · La boutique</b><br/>PostgreSQL → outbox par triggers")]
+    TR["<b>2 · Transport</b><br/>publisher → Kafka → consumer"]
+    LAKE[("<b>3 · Bronze</b><br/>Parquet sur stockage objet, immuable")]
+    WH["<b>4 · Entrepôt</b><br/>staging → silver → gold"]
+    QA["<b>5 · Qualité</b><br/>37 tests · contrat de service"]
+    REC["Réconciliation"]
+    ALERT["Alertes"]
+    AF{{"Airflow"}}
 
     PG --> TR --> LAKE --> WH --> QA --> ALERT
-    QA -.->|trous détectés| REC
+    QA -.->|trous| REC
     REC -.->|republie| TR
     PG -.->|comparaison| QA
     AF -.-> WH
