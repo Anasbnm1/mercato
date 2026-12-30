@@ -2,7 +2,7 @@
 
 Une plateforme de données de bout en bout : les changements d'une boutique en
 ligne sont captés à la source, transportés, historisés et servis aux analystes
-en moins de trente minutes — avec un contrat de service vérifié à chaque
+en moins de trente minutes - avec un contrat de service vérifié à chaque
 exécution.
 
 Projet personnel d'Anas Benmoumen. Le code est en anglais, la documentation en
@@ -56,7 +56,7 @@ flowchart TB
 
 ### La garantie de livraison
 
-**Au moins une fois.** On écrit d'abord, on avance la position ensuite — des deux
+**Au moins une fois.** On écrit d'abord, on avance la position ensuite - des deux
 côtés. Des doublons sont possibles, jamais des pertes, et le dédoublonnage se
 fait une seule fois, à la modélisation. C'est le compromis standard : on rend le
 traitement idempotent plutôt que le transport parfait.
@@ -64,7 +64,7 @@ traitement idempotent plutôt que le transport parfait.
 ### La coupure sur frontière de transaction
 
 Le CDC livre des **écritures**, pas des transactions. Couper les transformations
-à un instant arbitraire revient à regarder une transaction à moitié faite — une
+à un instant arbitraire revient à regarder une transaction à moitié faite - une
 commande sans ses lignes, un montant qui ne colle pas.
 
 Chaque événement porte donc le `tx_id` posé par PostgreSQL, et `stg_events`
@@ -99,7 +99,7 @@ l'entrepôt toutes les dix minutes.
 | Airflow | http://localhost:8080 | `admin` / `admin` |
 | PostgreSQL (boutique) | `localhost:5432` | `mercato` / `mercato` |
 | Stockage objet (API S3) | http://localhost:4566 | `test` / `test` |
-| Kafka (depuis l'hôte) | `localhost:29092` | — |
+| Kafka (depuis l'hôte) | `localhost:29092` | - |
 
 ### Les commandes
 
@@ -144,11 +144,11 @@ Quand le contrat est rompu, une alerte part (journal horodaté, et webhook si
 
 ## Le modèle de données
 
-**Source** — cinq tables : `customers`, `products`, `orders`, `order_items`,
+**Source** - cinq tables : `customers`, `products`, `orders`, `order_items`,
 `inventory`. Volontairement réduit : cinq tables suffisent à poser tous les
 problèmes intéressants, et le modèle se comprend en trente secondes.
 
-**Couche gold** — ce qui est servi aux analystes :
+**Couche gold** - ce qui est servi aux analystes :
 
 | Table | Contenu |
 |---|---|
@@ -159,7 +159,7 @@ problèmes intéressants, et le modèle se comprend en trente secondes.
 | `agg_daily_sales` | Chiffre d'affaires, volume, panier moyen par jour et par ville |
 | `agg_order_funnel` | Taux de passage entre statuts, taux d'annulation |
 
-**Couche ops** — `ops_latence_par_etape` et `ops_sla_historique` : la santé du
+**Couche ops** - `ops_latence_par_etape` et `ops_sla_historique` : la santé du
 pipeline modélisée comme le reste, plutôt que lue dans des journaux.
 
 ### L'historisation, et pourquoi elle n'est pas un ornement
@@ -168,7 +168,7 @@ pipeline modélisée comme le reste, plutôt que lue dans des journaux.
 chaque changement d'adresse, avec ses bornes de validité. Une commande est
 rattachée à la version valide **au moment de la commande**.
 
-Sans cela, le chiffre d'affaires par ville est faux — mesuré jusqu'à **11,2 %
+Sans cela, le chiffre d'affaires par ville est faux - mesuré jusqu'à **11,2 %
 d'écart** sur une ville dans ce jeu de données. L'écart se recalcule avec
 `dbt/analyses/impact_historisation.sql`.
 

@@ -1,4 +1,4 @@
-# Déploiement sur Google Cloud — pas à pas
+# Déploiement sur Google Cloud - pas à pas
 
 Document **rejouable**. Chaque commande a été écrite pour être copiée telle
 quelle, dans l'ordre. Si l'une échoue, la suivante n'a pas de sens.
@@ -34,7 +34,7 @@ de plus que ce document.
 ## 1. Prérequis
 
 - Un compte Google Cloud avec la facturation activée.
-- Le crédit d'essai de 300 $ suffit très largement — voir §8 pour le coût réel.
+- Le crédit d'essai de 300 $ suffit très largement - voir §8 pour le coût réel.
 - `gcloud` installé : <https://cloud.google.com/sdk/docs/install>
 
 ```bash
@@ -56,7 +56,7 @@ gcloud billing projects link "$PROJET" --billing-account="$COMPTE_FACTURATION"
 gcloud config set project "$PROJET"
 ```
 
-Vérification — doit afficher le nom du projet :
+Vérification - doit afficher le nom du projet :
 
 ```bash
 gcloud config get-value project
@@ -91,20 +91,20 @@ gcloud storage buckets create "gs://${SEAU}" \
 
 Trois options, trois raisons :
 
-- `--location=europe-west1` — le seau et le jeu de données BigQuery doivent
+- `--location=europe-west1` - le seau et le jeu de données BigQuery doivent
   être dans la **même région**, sinon les requêtes échouent. C'est l'erreur
   la plus fréquente, et le message d'erreur ne la nomme pas clairement.
-- `--uniform-bucket-level-access` — les droits se gèrent au niveau du seau,
+- `--uniform-bucket-level-access` - les droits se gèrent au niveau du seau,
   pas objet par objet. Les ACL par objet sont un héritage, et une source
   classique de fuite accidentelle.
-- `--public-access-prevention` — interdit structurellement de rendre le seau
+- `--public-access-prevention` - interdit structurellement de rendre le seau
   public, même par erreur. Une couche bronze contient des données clients.
 
 ### Cycle de vie : la facture qu'on oublie
 
 Sans règle, bronze grossit indéfiniment. Le générateur produit environ
 18 événements par seconde, soit à peu près 1,5 Go par mois en Parquet.
-Ce n'est rien — jusqu'à ce qu'on l'oublie pendant un an.
+Ce n'est rien - jusqu'à ce qu'on l'oublie pendant un an.
 
 ```bash
 cat > /tmp/cycle-de-vie.json << 'EOF'
@@ -165,12 +165,12 @@ export COURRIEL="${SERVICE}@${PROJET}.iam.gserviceaccount.com"
 ### Les droits, au plus juste
 
 ```bash
-# Écrire et lire les fichiers bronze — sur CE seau seulement.
+# Écrire et lire les fichiers bronze - sur CE seau seulement.
 gcloud storage buckets add-iam-policy-binding "gs://${SEAU}" \
   --member="serviceAccount:${COURRIEL}" \
   --role="roles/storage.objectAdmin"
 
-# Créer et remplir les tables — sur CE jeu de données seulement.
+# Créer et remplir les tables - sur CE jeu de données seulement.
 bq add-iam-policy-binding \
   --member="serviceAccount:${COURRIEL}" \
   --role="roles/bigquery.dataEditor" \
@@ -266,7 +266,7 @@ S'il passe, le reste passera.
 
 Cloud Composer facture un environnement Kubernetes en permanence, qu'il
 tourne ou non. Pour un DAG qui s'exécute toutes les dix minutes, c'est
-disproportionné — et surtout, ça n'apprend rien que le DAG local n'ait
+disproportionné - et surtout, ça n'apprend rien que le DAG local n'ait
 déjà appris.
 
 Pub/Sub remplacerait Kafka pour quelques euros, mais au prix d'une
@@ -287,15 +287,15 @@ Mesuré sur le volume du projet (environ 18 événements par seconde).
 | Poste | Volume mensuel | Coût |
 |---|---|---|
 | Cloud Storage (standard, Europe) | ~1,5 Go | ~0,03 $ |
-| BigQuery — stockage actif | ~2 Go | ~0,04 $ |
-| BigQuery — requêtes | ~50 Go lus | **0 $** (1 To gratuit par mois) |
+| BigQuery - stockage actif | ~2 Go | ~0,04 $ |
+| BigQuery - requêtes | ~50 Go lus | **0 $** (1 To gratuit par mois) |
 | Opérations Cloud Storage | ~150 000 écritures | ~0,80 $ |
 | **Total** | | **moins de 1 $ par mois** |
 
 Le poste dominant n'est ni le stockage ni le calcul : ce sont les
 **opérations d'écriture**. Le consumer écrit un fichier toutes les 2 000
 lignes, soit environ 5 000 fichiers par mois. Écrire par lots plus gros
-diviserait ce coût — au prix de la fraîcheur. C'est l'arbitrage classique
+diviserait ce coût - au prix de la fraîcheur. C'est l'arbitrage classique
 du stockage objet, et il se voit sur la facture avant de se voir ailleurs.
 
 ### Le garde-fou
@@ -353,5 +353,5 @@ Chaque commande `gcloud` ci-dessus correspond à une ressource Terraform :
 | `add-iam-policy-binding` | `google_storage_bucket_iam_member`, etc. |
 
 Une dizaine de ressources, deux jours de travail. La traduction est
-maintenant mécanique, parce que la liste est connue et vérifiée — ce qui
+maintenant mécanique, parce que la liste est connue et vérifiée - ce qui
 n'était pas le cas avant d'avoir déployé une fois à la main.
