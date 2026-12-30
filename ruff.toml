@@ -1,0 +1,23 @@
+# Regles de style du projet.
+#
+# Volontairement proches des defauts : une equipe passe plus de temps a
+# discuter de sa configuration de linter qu'a corriger ce qu'il trouve.
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = [
+    "E",    # erreurs de style (pycodestyle)
+    "F",    # fautes reelles (pyflakes) : variable inutilisee, import mort
+    "I",    # ordre des imports
+    "UP",   # tournures obsoletes
+    "B",    # pieges courants (flake8-bugbear)
+]
+ignore = [
+    "E501",  # longueur de ligne : deja traitee par line-length
+]
+
+[lint.per-file-ignores]
+# Les DAG Airflow declarent des fonctions qui ne sont jamais appelees
+# explicitement : c'est l'orchestrateur qui les invoque.
+"airflow/dags/*" = ["B008"]
