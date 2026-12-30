@@ -193,18 +193,6 @@ dans [docs/incidents.md](docs/incidents.md).
 
 ---
 
-## Ce qui n'est pas fait, et pourquoi
-
-| Non fait | Raison |
-|---|---|
-| **Debezium** | Le motif outbox donne le même comportement et se comprend entièrement. La migration est prévue maintenant que la chaîne est complète ; elle ne touchera que l'étage 1 |
-| **Terraform** | Décrire une infrastructure qu'on n'a jamais déployée à la main, c'est automatiser ce qu'on ne comprend pas. [docs/deploiement.md](docs/deploiement.md) donne les commandes `gcloud` une par une — c'est le brouillon exact du futur fichier Terraform |
-| **Déploiement GCP exécuté** | La portabilité est faite et vérifiée, le déploiement documenté. Il demande un compte Google Cloud ; `make cloud-debug` valide connexion, droits et région avant la première écriture |
-| **Airflow dans le cloud** | Cloud Composer facture environ 300 $/mois un Kubernetes permanent, pour un DAG qui tourne toutes les dix minutes |
-| **CI active sur GitHub** | Le fichier `.github/workflows/ci.yml` existe et passe en local, mais pousser un fichier de workflow demande d'élargir les droits du jeton. Tant qu'elle n'a pas tourné sur un environnement neuf, « la CI passe » ne dit rien de plus que « elle passe sur ma machine » |
-
----
-
 ## Structure du dépôt
 
 ```text
